@@ -20,7 +20,7 @@ args = ap.parse_args()
 EXPECTED = {"inspect_assembly", "list_registrations", "register_assembly", "register_step", "register_image", "set_step_state", "unregister",
             "inspect_package", "register_package", "get_trace_logs", "set_trace_log_setting", "register_service_endpoint",
             "list_service_endpoints", "register_custom_api", "list_custom_apis", "list_profiles", "get_profile", "start_profiling", "stop_profiling",
-            "debug_profile", "debug_step", "list_environments", "select_environment"}
+            "debug_profile", "debug_step", "list_environments", "select_environment", "sign_in", "sign_out"}
 
 fake_prt = tempfile.mkdtemp()  # PRT_DIRECTORY; empty until the profiler section adds a dummy PluginProfiler.Plugins.dll
 # An empty LOCALAPPDATA: no saved environment or cached sign-in, so no Dataverse tool tries to sign in.
@@ -182,6 +182,8 @@ if args.prt:
 assert "No step-mode replay" in err("debug_step", action="over")  # no Dataverse or Visual Studio needed
 for url in ("not a url", "http://yourorg.crm.dynamics.com"):
     assert "Not an https environment URL" in err("select_environment", url=url), url  # checked before any sign-in
+
+assert ok("sign_out") == {"SignedOut": []}  # empty LOCALAPPDATA: no cached account, no browser (sign_in would open one: never called)
 
 for name in ("list_registrations", "list_profiles", "get_trace_logs", "list_custom_apis", "list_service_endpoints"):
     assert "select_environment" in err(name), name

@@ -1,0 +1,570 @@
+﻿<Window x:Class="Workbench.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dataverse Plugin Debugging Workbench" Width="1440" Height="860"
+        Background="{StaticResource PageBg}" Foreground="{StaticResource Text}"
+        FontFamily="Inter, Segoe UI Variable Text, Segoe UI" FontSize="13">
+    <Window.Resources>
+        <!-- Error and warning rows stand out: severity on events, MCP status on operations. -->
+        <Style x:Key="EventRowStyle" TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Severity}" Value="Error"><Setter Property="Foreground" Value="#FCA5A5" /></DataTrigger>
+                <DataTrigger Binding="{Binding Severity}" Value="Warning"><Setter Property="Foreground" Value="#FCD34D" /></DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <!-- Waterfall bar fills per status. -->
+        <LinearGradientBrush x:Key="BarOk" StartPoint="0,0" EndPoint="1,0"><GradientStop Offset="0" Color="#16A34A" /><GradientStop Offset="1" Color="#4ADE80" /></LinearGradientBrush>
+        <LinearGradientBrush x:Key="BarRun" StartPoint="0,0" EndPoint="1,0"><GradientStop Offset="0" Color="#1D4ED8" /><GradientStop Offset="1" Color="#60A5FA" /></LinearGradientBrush>
+        <LinearGradientBrush x:Key="BarWarn" StartPoint="0,0" EndPoint="1,0"><GradientStop Offset="0" Color="#D97706" /><GradientStop Offset="1" Color="#FCD34D" /></LinearGradientBrush>
+        <LinearGradientBrush x:Key="BarBad" StartPoint="0,0" EndPoint="1,0"><GradientStop Offset="0" Color="#B91C1C" /><GradientStop Offset="1" Color="#F87171" /></LinearGradientBrush>
+    </Window.Resources>
+
+    <Grid Margin="0,0,12,12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="260" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="8" />
+            <ColumnDefinition Width="400" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar: brand, host health, overview counts, sessions as inbox rows. -->
+        <DockPanel Grid.Column="0" Margin="14,14,14,0">
+            <StackPanel DockPanel.Dock="Top">
+                <StackPanel Orientation="Horizontal" Margin="2,0,0,18">
+                    <Border Width="22" Height="22" CornerRadius="6" Background="White" Margin="0,0,10,0">
+                        <Path Data="M5,6 H17 M5,11 H13 M5,16 H9" Stroke="#0C0C0D" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    </Border>
+                    <TextBlock Text="Workbench" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <Border Style="{StaticResource Panel}" Padding="12,10" Margin="0,0,0,10">
+                    <DockPanel>
+                        <Ellipse Width="7" Height="7" Margin="0,5,10,0" VerticalAlignment="Top">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="{StaticResource WarnFg}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HostStatus}" Value="Host connected"><Setter Property="Fill" Value="{StaticResource OkFg}" /></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding HostStatus}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
+
+                <UniformGrid Columns="2" Margin="0,0,0,20">
+                    <Border Style="{StaticResource Panel}" Padding="12,8" Margin="0,0,5,0">
+                        <StackPanel>
+                            <TextBlock Text="Active" Foreground="{StaticResource Faint}" FontSize="11.5" />
+                            <TextBlock Text="{Binding ActiveSessions}" FontSize="20" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Panel}" Padding="12,8" Margin="5,0,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Failed calls" Foreground="{StaticResource Faint}" FontSize="11.5" />
+                            <TextBlock Text="{Binding Failures}" FontSize="20" FontWeight="SemiBold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="#FCA5A5" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Failures}" Value="0"><Setter Property="Foreground" Value="{StaticResource Text}" /></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <DockPanel Margin="2,0,2,0">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Sessions.Count}" Style="{StaticResource Label}" />
+                    <TextBlock Text="SESSIONS" Style="{StaticResource Label}" />
+                </DockPanel>
+            </StackPanel>
+
+            <ListBox ItemsSource="{Binding Sessions}" SelectedItem="{Binding SelectedSession}" Background="Transparent" BorderThickness="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Sessions">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Foreground" Value="{StaticResource Text}" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,3">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource Hover}" /></Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="B" Property="Background" Value="{StaticResource Raised}" />
+                                            <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Line}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource RunFg}" /></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <DockPanel>
+                                <Ellipse x:Name="Dot" Width="7" Height="7" Fill="{StaticResource RunFg}" Margin="0,0,9,0" VerticalAlignment="Center" />
+                                <Border x:Name="FailChip" DockPanel.Dock="Right" CornerRadius="6" Padding="6,1" Background="#3A1212">
+                                    <TextBlock Foreground="#FCA5A5" FontSize="11" FontWeight="SemiBold"><Run Text="{Binding Failures, Mode=OneWay}" /> failed</TextBlock>
+                                </Border>
+                                <TextBlock FontWeight="SemiBold"><Run Text="Session " /><Run Text="{Binding ShortId, Mode=OneWay}" /></TextBlock>
+                            </DockPanel>
+                            <TextBlock Foreground="{StaticResource Faint}" FontSize="12" Margin="16,3,0,0" TextTrimming="CharacterEllipsis">
+                                <Run Text="{Binding Status, Mode=OneWay}" /> · <Run Text="{Binding Transport, Mode=OneWay}" /> · <Run Text="{Binding Started, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Status}" Value="Ended"><Setter TargetName="Dot" Property="Fill" Value="{StaticResource OkFg}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding Status}" Value="Lost"><Setter TargetName="Dot" Property="Fill" Value="{StaticResource WarnFg}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding Failures}" Value="0"><Setter TargetName="FailChip" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <!-- Main panel: breadcrumb, Run tree / Timeline switch. -->
+        <Border Grid.Column="1" Style="{StaticResource Panel}" Margin="0,12,0,0">
+            <TabControl Background="Transparent" BorderThickness="0" Padding="0" Foreground="{StaticResource Text}">
+                <TabControl.Template>
+                    <ControlTemplate TargetType="TabControl">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="18,14,14,10">
+                                <Border DockPanel.Dock="Right" Background="{StaticResource Raised}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="9" Padding="2">
+                                    <TabPanel IsItemsHost="True" />
+                                </Border>
+                                <TextBlock VerticalAlignment="Center" FontSize="14">
+                                    <Run Text="Sessions" Foreground="{StaticResource Faint}" />
+                                    <Run Text=" / " Foreground="{StaticResource Faint}" />
+                                    <Run Text="{Binding SelectedSession.ShortId, Mode=OneWay, FallbackValue='none', TargetNullValue='none'}" FontWeight="SemiBold" />
+                                </TextBlock>
+                            </DockPanel>
+                            <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" /> <!-- the name lets screen readers reach the tab content -->
+                        </DockPanel>
+                    </ControlTemplate>
+                </TabControl.Template>
+
+                <!-- Run tree: the session as an org chart of the run (cards and elbow connectors), styled after affectUI's agent tree. -->
+                <TabItem Header="Run tree">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="18,0,14,8">
+                            <!-- Zoom, after affectUI's Number Input: − value + in one field, then Fit. Ctrl + wheel over the tree zooms too. -->
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Border Background="{StaticResource Raised}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="2">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="M7,1 A6,6 0 1 1 6.99,1 M11.5,11.5 L15,15" Stroke="{StaticResource Faint}" StrokeThickness="1.4" Width="16" Height="16" Margin="7,0,4,0" VerticalAlignment="Center" />
+                                        <Button Style="{StaticResource Bare}" Click="OnZoomOut" Width="26" Height="24" ToolTip="Zoom out (Ctrl + wheel)" AutomationProperties.Name="Zoom out">
+                                            <Path Data="M0,0 H10" Stroke="{StaticResource Text}" StrokeThickness="1.5" Width="10" Height="1.5" HorizontalAlignment="Center" />
+                                        </Button>
+                                        <TextBlock Text="{Binding Zoom, StringFormat={}{0:0%}}" Width="46" TextAlignment="Center" VerticalAlignment="Center" FontWeight="Medium"
+                                                   Typography.NumeralAlignment="Tabular" AutomationProperties.Name="Zoom level" />
+                                        <Button Style="{StaticResource Bare}" Click="OnZoomIn" Width="26" Height="24" ToolTip="Zoom in (Ctrl + wheel)" AutomationProperties.Name="Zoom in">
+                                            <Path Data="M0,5 H10 M5,0 V10" Stroke="{StaticResource Text}" StrokeThickness="1.5" Width="10" Height="10" HorizontalAlignment="Center" />
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                                <Button Click="OnFitClick" Margin="8,0,0,0" ToolTip="Zoom so the whole run fits the width">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="M0,4 V0 H4 M8,0 H12 V4 M12,8 V12 H8 M4,12 H0 V8" Stroke="{StaticResource Text}" StrokeThickness="1.4" Width="12" Height="12" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Fit" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Tree.Summary}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ScrollViewer x:Name="TreeScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" PreviewMouseWheel="OnTreeWheel">
+                            <ScrollViewer.Resources>
+                                <!-- the corner square between the two scrollbars -->
+                                <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#141416" />
+                            </ScrollViewer.Resources>
+                            <Grid Margin="24">
+                                <Grid.LayoutTransform>
+                                    <ScaleTransform x:Name="TreeScale" /> <!-- animated to Zoom from code -->
+
+                                </Grid.LayoutTransform>
+                                <Canvas Width="{Binding Tree.Width}" Height="{Binding Tree.Height}" />
+                                <ItemsControl ItemsSource="{Binding Tree.Edges}">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><Canvas /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Path x:Name="Line" Data="{Binding Data}" Stroke="#33FFFFFF" StrokeThickness="1.5" />
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding HotTone}" Value="run"><Setter TargetName="Line" Property="Stroke" Value="{StaticResource RunFg}" /></DataTrigger>
+                                                <DataTrigger Binding="{Binding HotTone}" Value="warn"><Setter TargetName="Line" Property="Stroke" Value="{StaticResource WarnFg}" /></DataTrigger>
+                                                <DataTrigger Binding="{Binding HotTone}" Value="bad"><Setter TargetName="Line" Property="Stroke" Value="{StaticResource BadFg}" /></DataTrigger>
+                                                <!-- Live paths (running, waiting on you) march toward the card, unless Windows animations are off. -->
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True" />
+                                                        <Condition Binding="{Binding IsLive}" Value="True" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter TargetName="Line" Property="StrokeDashArray" Value="3 2" />
+                                                    <MultiDataTrigger.EnterActions>
+                                                        <BeginStoryboard x:Name="March">
+                                                            <Storyboard>
+                                                                <DoubleAnimation Storyboard.TargetName="Line" Storyboard.TargetProperty="StrokeDashOffset" From="5" To="0" Duration="0:0:0.6" RepeatBehavior="Forever" />
+                                                            </Storyboard>
+                                                        </BeginStoryboard>
+                                                    </MultiDataTrigger.EnterActions>
+                                                    <MultiDataTrigger.ExitActions><StopStoryboard BeginStoryboardName="March" /></MultiDataTrigger.ExitActions>
+                                                </MultiDataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ItemsControl ItemsSource="{Binding Tree.Nodes}" Focusable="False">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><Canvas /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemContainerStyle>
+                                        <Style TargetType="ContentPresenter">
+                                            <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                            <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                        </Style>
+                                    </ItemsControl.ItemContainerStyle>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Click="OnNodeClick" Width="220" Height="86" Cursor="Hand" AutomationProperties.Name="{Binding}" ToolTip="{Binding Subtitle}">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="Card" Background="{StaticResource Raised}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="10,8">
+                                                            <ContentPresenter />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Card" Property="BorderBrush" Value="#40FFFFFF" /></Trigger>
+                                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource RunFg}" /></Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="*" />
+                                                    </Grid.RowDefinitions>
+                                                    <Border x:Name="Icon" Width="26" Height="26" CornerRadius="7" Background="{StaticResource ChipBg}" Margin="0,0,8,0" Grid.RowSpan="2" VerticalAlignment="Top">
+                                                        <TextBlock x:Name="IconText" Text="{Binding Monogram}" Foreground="{StaticResource Muted}" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Title}" Foreground="White" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                                    <Border x:Name="Chip" Grid.Column="2" CornerRadius="6" Padding="7,1" Background="{StaticResource ChipBg}" VerticalAlignment="Top" Margin="6,0,0,0">
+                                                        <TextBlock x:Name="ChipText" Text="{Binding Status}" Foreground="{StaticResource Muted}" FontSize="10.5" FontWeight="SemiBold" />
+                                                    </Border>
+                                                    <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Subtitle}" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Text="{Binding Footer}" Foreground="{StaticResource Faint}" FontSize="10.5" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
+                                            </Button>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding Tone}" Value="run">
+                                                    <Setter TargetName="Chip" Property="Background" Value="#172554" /><Setter TargetName="ChipText" Property="Foreground" Value="#93C5FD" />
+                                                    <Setter TargetName="Icon" Property="Background" Value="#172554" /><Setter TargetName="IconText" Property="Foreground" Value="#93C5FD" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Tone}" Value="warn">
+                                                    <Setter TargetName="Chip" Property="Background" Value="#3A2A0A" /><Setter TargetName="ChipText" Property="Foreground" Value="#FCD34D" />
+                                                    <Setter TargetName="Icon" Property="Background" Value="#3A2A0A" /><Setter TargetName="IconText" Property="Foreground" Value="#FCD34D" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Tone}" Value="ok">
+                                                    <Setter TargetName="Chip" Property="Background" Value="#0F2A1C" /><Setter TargetName="ChipText" Property="Foreground" Value="#86EFAC" />
+                                                    <Setter TargetName="Icon" Property="Background" Value="#0F2A1C" /><Setter TargetName="IconText" Property="Foreground" Value="#86EFAC" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Tone}" Value="bad">
+                                                    <Setter TargetName="Chip" Property="Background" Value="#3A1212" /><Setter TargetName="ChipText" Property="Foreground" Value="#FCA5A5" />
+                                                    <Setter TargetName="Icon" Property="Background" Value="#3A1212" /><Setter TargetName="IconText" Property="Foreground" Value="#FCA5A5" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Grid>
+                        </ScrollViewer>
+                    </DockPanel>
+                </TabItem>
+                <!-- Timeline: one row per tool call (after affectUI's Tool Call Card), a soft status badge with a live pulse (Badge),
+                     and a waterfall bar across the session's span. Rows slide in; live bars breathe; all motion stops when Windows animations are off. -->
+                <TabItem Header="Timeline">
+                    <DockPanel Margin="10,0,10,10">
+                        <Grid DockPanel.Dock="Top" Margin="8,0,8,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="64" />
+                                <ColumnDefinition Width="280" />
+                                <ColumnDefinition Width="116" />
+                                <ColumnDefinition Width="70" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.ColumnSpan="2" Style="{StaticResource Label}" Margin="0">
+                                <Run Text="TOOL CALLS" /> <Run Text="{Binding SelectedSession.Operations.Count, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Grid.Column="2" Text="STATUS" Style="{StaticResource Label}" Margin="0" />
+                            <TextBlock Grid.Column="3" Text="TIME" Style="{StaticResource Label}" Margin="0" TextAlignment="Right" Padding="0,0,12,0" />
+                            <Grid Grid.Column="4">
+                                <TextBlock Text="{Binding TimelineStart}" Style="{StaticResource Label}" Margin="0" HorizontalAlignment="Left" />
+                                <TextBlock Text="{Binding TimelineSpan}" Style="{StaticResource Label}" Margin="0" HorizontalAlignment="Center" />
+                                <TextBlock Text="{Binding TimelineEnd}" Style="{StaticResource Label}" Margin="0" HorizontalAlignment="Right" />
+                            </Grid>
+                        </Grid>
+                        <Grid>
+                            <TextBlock Text="No tool calls yet. They appear here as Claude calls the MCP server." Foreground="{StaticResource Faint}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedSession.Operations.Count, FallbackValue=0}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <ListBox ItemsSource="{Binding Timeline}" SelectedItem="{Binding SelectedOperation}" Background="Transparent" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="False" AutomationProperties.Name="Tool call timeline">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Foreground" Value="{StaticResource Text}" />
+                                        <Setter Property="Cursor" Value="Hand" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10" Padding="8,7" Margin="0,0,0,3">
+                                                        <ContentPresenter />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource Hover}" /></Trigger>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter TargetName="B" Property="Background" Value="{StaticResource Raised}" />
+                                                            <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource LineStrong}" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="{StaticResource RunFg}" /></Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid x:Name="Row" RenderTransformOrigin="0,0.5">
+                                            <Grid.RenderTransform><TranslateTransform /></Grid.RenderTransform>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="64" />
+                                                <ColumnDefinition Width="280" />
+                                                <ColumnDefinition Width="116" />
+                                                <ColumnDefinition Width="70" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- A debug_step hangs off the debug_profile whose replay it drives. -->
+                                            <Path x:Name="Elbow" Data="M6,-12 V9 H16" Stroke="#33FFFFFF" StrokeThickness="1.4" VerticalAlignment="Center" Visibility="Collapsed" />
+                                            <Border x:Name="Icon" Width="30" Height="30" CornerRadius="8" HorizontalAlignment="Left" Background="#3A2A0A">
+                                                <TextBlock x:Name="IconText" Text="{Binding Initials}" Foreground="#FCD34D" FontSize="11.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <TextBlock Text="{Binding Tool}" FontFamily="Cascadia Mono, Consolas" FontSize="12.5" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+
+                                            <Border x:Name="Badge" Grid.Column="2" CornerRadius="6" Padding="7,2,8,2" HorizontalAlignment="Left" VerticalAlignment="Center" Background="#0F2A1C">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Grid Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                        <Ellipse x:Name="Halo" Width="6" Height="6" Fill="#22C55E" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                                            <Ellipse.RenderTransform><ScaleTransform /></Ellipse.RenderTransform>
+                                                        </Ellipse>
+                                                        <Ellipse x:Name="Dot" Width="6" Height="6" Fill="#22C55E" />
+                                                    </Grid>
+                                                    <TextBlock x:Name="BadgeText" Text="{Binding Badge}" Foreground="#86EFAC" FontSize="11.5" FontWeight="SemiBold" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <TextBlock Grid.Column="3" VerticalAlignment="Center" TextAlignment="Right" Padding="0,0,12,0" Typography.NumeralAlignment="Tabular">
+                                                <Run Text="{Binding Started, Mode=OneWay}" Foreground="{StaticResource Muted}" FontSize="12" /><LineBreak />
+                                                <Run Text="{Binding Duration, Mode=OneWay}" Foreground="{StaticResource Faint}" FontSize="11" />
+                                            </TextBlock>
+
+                                            <!-- Waterfall bar: where the call sits in the session and how long it took. -->
+                                            <Border Grid.Column="4" Height="10" CornerRadius="5" Background="#0AFFFFFF" VerticalAlignment="Center">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="{Binding BarBefore}" />
+                                                        <ColumnDefinition Width="{Binding BarLength}" />
+                                                        <ColumnDefinition Width="{Binding BarAfter}" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="Bar" Grid.Column="1" CornerRadius="5" MinWidth="8" RenderTransformOrigin="0,0.5" Background="{StaticResource BarOk}">
+                                                        <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </Grid>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsChild}" Value="True">
+                                                <Setter TargetName="Elbow" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="Icon" Property="Margin" Value="20,0,0,0" />
+                                            </DataTrigger>
+
+                                            <!-- Icon color says what kind of tool it is. -->
+                                            <DataTrigger Binding="{Binding Hue}" Value="read">
+                                                <Setter TargetName="Icon" Property="Background" Value="#0B2E2E" /><Setter TargetName="IconText" Property="Foreground" Value="#5EEAD4" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Hue}" Value="write">
+                                                <Setter TargetName="Icon" Property="Background" Value="#2A1A4A" /><Setter TargetName="IconText" Property="Foreground" Value="#C4B5FD" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Hue}" Value="debug">
+                                                <Setter TargetName="Icon" Property="Background" Value="#172554" /><Setter TargetName="IconText" Property="Foreground" Value="#93C5FD" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Hue}" Value="session">
+                                                <Setter TargetName="Icon" Property="Background" Value="#3B1530" /><Setter TargetName="IconText" Property="Foreground" Value="#F9A8D4" />
+                                            </DataTrigger>
+
+                                            <!-- Status tone colors the badge and the bar. -->
+                                            <DataTrigger Binding="{Binding Tone}" Value="run">
+                                                <Setter TargetName="Badge" Property="Background" Value="#172554" /><Setter TargetName="BadgeText" Property="Foreground" Value="#93C5FD" />
+                                                <Setter TargetName="Dot" Property="Fill" Value="#3B82F6" /><Setter TargetName="Halo" Property="Fill" Value="#3B82F6" />
+                                                <Setter TargetName="Bar" Property="Background" Value="{StaticResource BarRun}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Tone}" Value="warn">
+                                                <Setter TargetName="Badge" Property="Background" Value="#3A2A0A" /><Setter TargetName="BadgeText" Property="Foreground" Value="#FCD34D" />
+                                                <Setter TargetName="Dot" Property="Fill" Value="#F59E0B" /><Setter TargetName="Halo" Property="Fill" Value="#F59E0B" />
+                                                <Setter TargetName="Bar" Property="Background" Value="{StaticResource BarWarn}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Tone}" Value="bad">
+                                                <Setter TargetName="Badge" Property="Background" Value="#3A1212" /><Setter TargetName="BadgeText" Property="Foreground" Value="#FCA5A5" />
+                                                <Setter TargetName="Dot" Property="Fill" Value="#EF4444" /><Setter TargetName="Halo" Property="Fill" Value="#EF4444" />
+                                                <Setter TargetName="Bar" Property="Background" Value="{StaticResource BarBad}" />
+                                            </DataTrigger>
+
+                                            <!-- Entry: the row slides up and fades in, its bar sweeps out from the left. -->
+                                            <DataTrigger Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True">
+                                                <DataTrigger.EnterActions>
+                                                    <BeginStoryboard>
+                                                        <Storyboard>
+                                                            <DoubleAnimation Storyboard.TargetName="Row" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.28" />
+                                                            <DoubleAnimation Storyboard.TargetName="Row" Storyboard.TargetProperty="RenderTransform.(TranslateTransform.Y)" From="10" To="0" Duration="0:0:0.32">
+                                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                                            </DoubleAnimation>
+                                                            <DoubleAnimation Storyboard.TargetName="Bar" Storyboard.TargetProperty="RenderTransform.(ScaleTransform.ScaleX)" From="0" To="1" BeginTime="0:0:0.1" Duration="0:0:0.5">
+                                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                                                            </DoubleAnimation>
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </DataTrigger.EnterActions>
+                                            </DataTrigger>
+
+                                            <!-- Live (running or waiting on you): the badge dot sends out a halo and the bar breathes. -->
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True" />
+                                                    <Condition Binding="{Binding IsLive}" Value="True" />
+                                                </MultiDataTrigger.Conditions>
+                                                <MultiDataTrigger.EnterActions>
+                                                    <BeginStoryboard x:Name="Pulse">
+                                                        <Storyboard RepeatBehavior="Forever">
+                                                            <DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="Opacity" From="0.7" To="0" Duration="0:0:1.8" />
+                                                            <DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="RenderTransform.(ScaleTransform.ScaleX)" From="1" To="2.4" Duration="0:0:1.8" />
+                                                            <DoubleAnimation Storyboard.TargetName="Halo" Storyboard.TargetProperty="RenderTransform.(ScaleTransform.ScaleY)" From="1" To="2.4" Duration="0:0:1.8" />
+                                                            <DoubleAnimation Storyboard.TargetName="Bar" Storyboard.TargetProperty="Opacity" From="1" To="0.55" Duration="0:0:0.9" AutoReverse="True" />
+                                                        </Storyboard>
+                                                    </BeginStoryboard>
+                                                </MultiDataTrigger.EnterActions>
+                                                <MultiDataTrigger.ExitActions><StopStoryboard BeginStoryboardName="Pulse" /></MultiDataTrigger.ExitActions>
+                                            </MultiDataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
+        </Border>
+        <GridSplitter Grid.Column="2" HorizontalAlignment="Stretch" />
+
+        <!-- Inspector: filter menu (after affectUI's Filter Menu), events, payload. -->
+        <Border Grid.Column="3" Style="{StaticResource Panel}" Margin="0,12,0,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="2*" />
+                    <RowDefinition Height="8" />
+                    <RowDefinition Height="3*" />
+                </Grid.RowDefinitions>
+
+                <Border Background="{StaticResource Raised}" CornerRadius="10" Margin="10,10,10,6" BorderBrush="{StaticResource Line}" BorderThickness="1">
+                    <StackPanel>
+                        <DockPanel Margin="14,10,8,6">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Bare}" Content="Clear all" Padding="8,3" Foreground="{StaticResource Muted}" Click="OnClearFilters" />
+                            <TextBlock Text="Filters" FontSize="14" FontWeight="Medium" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding ActiveFilters}" Margin="12,0,12,8" Focusable="False">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource ChipBg}" CornerRadius="6" Padding="8,2,2,2" Margin="0,0,6,4">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Chip}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" />
+                                            <Button Style="{StaticResource Bare}" Click="OnRemoveFilter" Padding="5,0" Margin="2,0,0,0" ToolTip="Remove filter"
+                                                    AutomationProperties.Name="{Binding Chip, StringFormat='Remove filter {0}'}">
+                                                <Path Data="M0,0 L7,7 M7,0 L0,7" Stroke="{StaticResource Muted}" StrokeThickness="1.4" Width="7" Height="7" Margin="0,4" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <ItemsControl ItemsSource="{Binding Filters}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Expander Style="{StaticResource FilterGroup}" IsExpanded="{Binding IsOpen}">
+                                        <Expander.Header>
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Foreground="{StaticResource Faint}" FontSize="12" />
+                                                <TextBlock>
+                                                    <Run Text="{Binding Label, Mode=OneWay}" FontWeight="Medium" />
+                                                    <Run Text="{Binding Options.Count, Mode=OneWay}" Foreground="{StaticResource Faint}" />
+                                                </TextBlock>
+                                            </DockPanel>
+                                        </Expander.Header>
+                                        <ItemsControl ItemsSource="{Binding Options}" Focusable="False">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding IsChecked}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Expander>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <DockPanel Grid.Row="1" Margin="10,8,10,0">
+                    <TextBlock DockPanel.Dock="Top" Text="EVENTS · SELECTED TOOL CALL, ELSE THE SESSION" Style="{StaticResource Label}" Margin="4,0,0,4" />
+                    <DataGrid ItemsSource="{Binding VisibleEvents}" SelectedItem="{Binding SelectedEvent}" RowStyle="{StaticResource EventRowStyle}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Time" Binding="{Binding Time}" />
+                            <DataGridTextColumn Header="Event" Binding="{Binding EventType}" />
+                            <DataGridTextColumn Header="Source" Binding="{Binding Source}" />
+                            <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+                <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" />
+                <DockPanel Grid.Row="3" Margin="10,0,10,10">
+                    <TextBlock DockPanel.Dock="Top" Text="PAYLOAD" Style="{StaticResource Label}" Margin="4,0,0,4" />
+                    <TextBox Text="{Binding Details, Mode=OneWay}" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="12" TextWrapping="Wrap"
+                             Padding="10,8" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Event details" />
+                </DockPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

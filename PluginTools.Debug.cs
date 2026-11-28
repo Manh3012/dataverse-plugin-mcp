@@ -69,9 +69,14 @@ public static partial class PluginTools
             ["Breakpoints"] = points,
         };
         var notes = File.Exists(Path.ChangeExtension(dllPath, ".pdb")) ? [] : new[] { "No .pdb next to the DLL: Visual Studio attached, but breakpoints can't bind." };
+        WorkbenchPublisher.Publish("ReplayStarted", new { Source = source, DllPath = request["DllPath"], PluginType = pluginType, Breakpoints = points, StepMode = stepMode }, source: "PRT");
         if (!stepMode)
+        {
             // Generous timeout: the host stays stopped at breakpoints while the user debugs.
-            return new { Source = source, Replay = RunHelper(helper, "replay", request, timeoutMinutes: 30).GetProperty("Replay"), Notes = notes };
+            var replay = RunHelper(helper, "replay", request, timeoutMinutes: 30).GetProperty("Replay");
+            WorkbenchPublisher.ReplayEnded(replay);
+            return new { Source = source, Replay = replay, Notes = notes };
+        }
 
         lock (StepLock)
         {
@@ -106,6 +111,7 @@ public static partial class PluginTools
             run.Process.WaitForExit();
             _stepReplay = null;
             run.Dispose();
+            WorkbenchPublisher.Publish("ReplayStopped", null, "Warning", "PluginExecution");
             return new { Stopped = true, Output = run.StderrLines(), Note = "The replay was killed. The organization-service calls in Output already happened in Dataverse." };
         }
     });
@@ -131,6 +137,9 @@ public static partial class PluginTools
                     step.AsObject().Remove("At");
                     since = at;
                 }
+                if ((string?)state?["Mode"] == "Break")
+                    WorkbenchPublisher.Publish("DebuggerBreak", new { Action = action, Function = (string?)state["Function"], File = (string?)state["File"], Line = (int?)state["Line"],
+                        Source = (string?)state["Source"], Exception = (string?)state["Exception"] }, source: "VisualStudio");
             }
             catch (TimeoutException)
             {
@@ -141,7 +150,12 @@ public static partial class PluginTools
         if (run.Process.WaitForExit((string?)state?["Mode"] is "Break" or "Run" ? 0 : 10_000))
         {
             _stepReplay = null;
-            using (run) return new { Debug = state, Replay = run.Result().GetProperty("Replay") };
+            using (run)
+            {
+                var replay = run.Result().GetProperty("Replay");
+                WorkbenchPublisher.ReplayEnded(replay);
+                return new { Debug = state, Replay = replay };
+            }
         }
         return new { Debug = state, Output = run.StderrLines() };
     }

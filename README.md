@@ -26,6 +26,8 @@ A stdio MCP server that lets Claude do what the Plug-in Registration Tool does: 
 | `debug_profile` | Debug / Replay, without PRT: runs your local plug-in DLL on a real capture in a local host that Visual Studio attaches to. **Its writes are real** (needs `allowWrites=true`) |
 | `set_trace_log_setting` | Environment trace setting: Off, Exception or All |
 | `unregister` | Unregister an image, step, type, assembly, package, endpoint, Custom API, parameter or property (marked destructive) |
+| `sign_in` | Browser sign-in with an account picker; switches accounts |
+| `sign_out` | Removes the cached sign-in and the selected environment |
 
 ## Install as a Claude Code plugin
 
@@ -48,7 +50,7 @@ claude plugin install dataverse-plugin-tools@dataverse-plugin-mcp
 
 The first session start builds the server into `%LOCALAPPDATA%\DataversePluginMcp\build` (about a minute). If the `dataverse` server shows as failed while that build runs, wait for it and reconnect with `/mcp`, or start a new session. Updates come with `claude plugin marketplace update`.
 
-Ask Claude to select a Dataverse environment: `select_environment` opens the browser so you can sign in, using the Global Discovery Service (commercial cloud) and Microsoft's sample AppId (Microsoft supports it for development and testing; a tenant that blocks it needs its own app registration, which this server doesn't support yet), then shows you a picker of your environments. Every tool connects to the one you pick, and in the desktop app a band above the prompt shows it. The sign-in (an encrypted MSAL cache) and the choice are kept in `%LOCALAPPDATA%\DataversePluginMcp`, so later sessions start where you left off. Switch environments at any time the same way. Only the commercial cloud is supported (no GCC, USG, DOD or China), and there is no ClientSecret / Certificate auth.
+Ask Claude to select a Dataverse environment: `select_environment` opens the browser so you can sign in, using the Global Discovery Service (commercial cloud) and Microsoft's sample AppId (Microsoft supports it for development and testing; a tenant that blocks it needs its own app registration, which this server doesn't support yet), then shows you a picker of your environments. Every tool connects to the one you pick, and in the desktop app a band above the prompt shows it. The sign-in (an encrypted MSAL cache) and the choice are kept in `%LOCALAPPDATA%\DataversePluginMcp`, so later sessions start where you left off. To switch accounts ask Claude to sign in (`sign_in`); `sign_out` removes the cached sign-in and the selected environment. Switch environments at any time the same way. Only the commercial cloud is supported (no GCC, USG, DOD or China), and there is no ClientSecret / Certificate auth.
 
 The optional **Plugin Registration Tool folder** option (`/plugin` > `dataverse-plugin-tools` > **Configure options**) points at another PRT.
 
@@ -96,6 +98,18 @@ claude mcp add --transport stdio -s user -e "PRT_DIRECTORY=C:\path\to\prt\tools"
 ```
 
 The sign-in uses Microsoft's sample app ID, intended for development only.
+
+## Connect to ChatGPT
+
+ChatGPT connects to remote MCP servers. This server can run locally and be reached through ChatGPT's Secure MCP Tunnel without exposing a public endpoint. The HTTP listener binds only to `127.0.0.1:7214`; Claude Code continues to use stdio.
+
+1. On Windows, run `scripts\start-server-http.cmd` and leave the console open. The first run builds the server and helper; the MCP endpoint is `http://127.0.0.1:7214/mcp`.
+2. In ChatGPT on the web, open **Plugins** → **Add custom MCP server**. Choose **Tunnel**, then select or enter the Secure MCP Tunnel that forwards to the local endpoint above. Review the discovered tools and their write permissions before creating the connection.
+3. Use the connection in a chat. On its first Dataverse call, `select_environment` opens the browser sign-in and lists the environments; that sign-in and selection are cached on the Windows machine running the server.
+
+ChatGPT's custom MCP write actions currently require a Business, Enterprise or Edu plan; Pro connections are limited to read/fetch. See [Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The tools can modify Dataverse, so review the actions ChatGPT enables and select a development or sandbox environment when replaying profiles.
+
+This ChatGPT mode requires the local server process to stay running while connected. The repository does not host a public MCP service or provide a hosted multi-user authentication service.
 
 ## Typical prompt
 
@@ -146,6 +160,22 @@ With `stepMode=true`, `debug_profile` doesn't wait for the replay to end. It put
 While stopped, each result has the function, file, line and source text, the locals, the stack (10 frames), the exception at an exception break, the values of the `evaluate` expressions, and the trace lines and organization-service calls so far (`Output`). An `Entity` local shows as `logicalname id (n attributes): name=value, ...`; `evaluate` takes C# expressions, evaluated in the paused replay. Once the replay has ended, the result has the replay's final result instead. Every action waits until Visual Studio is in break mode again (`timeoutSeconds`, default 60). After a timeout the replay keeps running; call `debug_step(state)` later.
 
 One step-mode replay runs per server at a time. When the server shuts down normally it kills its replay; a server that is killed outright leaves a paused `ProfilerHelper.exe` behind.
+
+## Debugging Workbench (live view)
+
+An optional desktop view of what the server does, live. The server publishes an event for every tool call (`OperationStarted` / `OperationCompleted` / `OperationFailed`) and for replays (`ReplayStarted`, `DebuggerBreak`, `ReplayCompleted` / `ReplayFailed` / `ReplayStopped`), correlated by `SessionId` (one server process) and `OperationId` (one tool call). Events go over a current-user-only named pipe to the Debugging Host, which stores them in `%LOCALAPPDATA%\DataversePluginMcp\workbench.db` (SQLite, kept for 30 days) and streams them to the WPF desktop app. When no host is running, the server keeps the newest 1000 events in a buffer and tools never wait for the host. Arguments whose names contain `secure`, `token` or `password` are redacted, and tool results are cut to 8000 characters; everything else, including record data in results, is stored in the database.
+
+Both need the .NET 10 SDK:
+
+```powershell
+dotnet run --project Workbench\Host
+```
+
+```powershell
+dotnet run --project Workbench\App
+```
+
+The app lists sessions and shows each one as a run tree (tool calls, their replay and debugger events, and the `debug_step` calls under the replay they drove) and as a timeline with one row per tool call, a status badge and a waterfall bar. Severity and Source filters narrow the tree, the timeline and the event list, and every event's full envelope is shown. The app can connect or reconnect at any time: the host sends the stored history first. A server whose connection drops without ending its session (killed or crashed) is marked Lost by the host, and so is a session left open while the host was not running.
 
 ## Tests
 

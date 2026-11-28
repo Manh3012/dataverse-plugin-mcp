@@ -6,13 +6,36 @@ using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Extensions.Msal;
 using Microsoft.PowerPlatform.Dataverse.Client;
 using ModelContextProtocol;
+using ModelContextProtocol.AspNetCore;
 
-var builder = Host.CreateApplicationBuilder(args);
-// stdout carries JSON-RPC; every log line must go to stderr.
-builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = Microsoft.Extensions.Logging.LogLevel.Trace);
-builder.Services.AddSingleton<Dataverse>();
-builder.Services.AddMcpServer().WithStdioServerTransport().WithToolsFromAssembly();
-await builder.Build().RunAsync();
+using Microsoft.AspNetCore.Builder;
+
+if (args.Contains("--http", StringComparer.Ordinal))
+{
+    var builder = WebApplication.CreateBuilder(args.Where(arg => arg != "--http").ToArray());
+    builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = Microsoft.Extensions.Logging.LogLevel.Trace);
+    builder.Services.AddSingleton<Dataverse>();
+    builder.Services.AddMcpServer()
+        .WithHttpTransport()
+        .WithToolsFromAssembly()
+        .WithRequestFilters(f => f.AddCallToolFilter(WorkbenchPublisher.Filter));
+
+    var app = builder.Build();
+    app.MapMcp("/mcp");
+    WorkbenchPublisher.Start("http");
+    await app.RunAsync("http://127.0.0.1:7214");
+}
+else
+{
+    var builder = Host.CreateApplicationBuilder(args);
+    // stdout carries JSON-RPC; every log line must go to stderr.
+    builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = Microsoft.Extensions.Logging.LogLevel.Trace);
+    builder.Services.AddSingleton<Dataverse>();
+    builder.Services.AddMcpServer().WithStdioServerTransport().WithToolsFromAssembly()
+        .WithRequestFilters(f => f.AddCallToolFilter(WorkbenchPublisher.Filter));
+    WorkbenchPublisher.Start("stdio");
+    await builder.Build().RunAsync();
+}
 
 // Connects lazily on the first tool call: an interactive sign-in opens the system browser
 // and would otherwise blow the MCP startup timeout.
@@ -86,6 +109,33 @@ public sealed class Dataverse
         return new { Selected = root, Name = client.ConnectedOrgFriendlyName, Version = client.ConnectedOrgVersion?.ToString() };
     }
 
+    void ResetClient() { lock (_gate) { _client?.Dispose(); _client = null; } } // the next tool call reconnects with the current account
+
+    public async Task<object> SignIn()
+    {
+        var app = await _msal.Value;
+        var previous = (await app.GetAccountsAsync()).FirstOrDefault();
+        var result = await Interactive(app.AcquireTokenInteractive([Discovery + "/.default"]).WithPrompt(Prompt.SelectAccount));
+        var id = result.Account.HomeAccountId.Identifier;
+        // Token() takes the first cached account, so drop the others.
+        foreach (var a in await app.GetAccountsAsync())
+            if (a.HomeAccountId.Identifier != id) await app.RemoveAsync(a);
+        // Another account may not reach the saved environment (or may be in another tenant).
+        if (previous != null && previous.HomeAccountId.Identifier != id) File.Delete(SavedFile);
+        ResetClient();
+        return new { SignedIn = result.Account.Username, Environment = SavedUrl is "" ? null : SavedUrl };
+    }
+
+    public async Task<object> SignOut()
+    {
+        var app = await _msal.Value; // CreateMsal creates Home, so File.Delete below can't hit a missing folder
+        var accounts = (await app.GetAccountsAsync()).ToList();
+        foreach (var a in accounts) await app.RemoveAsync(a);
+        ResetClient();
+        File.Delete(SavedFile); // no-op when missing; the next user picks their own environment
+        return new { SignedOut = accounts.Select(a => a.Username).ToList() };
+    }
+
     // OrganizationType: https://learn.microsoft.com/power-apps/developer/data-platform/webapi/reference/organizationtype
     static string TypeName(int t) => t switch
     {
@@ -96,14 +146,19 @@ public sealed class Dataverse
     {
         string[] scopes = [new Uri(resource).GetLeftPart(UriPartial.Authority) + "/.default"];
         var app = await _msal.Value;
-        // shortcut: first cached account; add an account switch if someone works across tenants.
+        // The first cached account: sign_in keeps only the account the user chose.
         var account = (await app.GetAccountsAsync()).FirstOrDefault();
         if (account != null)
             try { return (await app.AcquireTokenSilent(scopes, account).ExecuteAsync()).AccessToken; }
             catch (MsalUiRequiredException) { }
-        // A closed browser tab would otherwise leave the tool call waiting forever.
+        return (await Interactive(app.AcquireTokenInteractive(scopes).WithAccount(account))).AccessToken;
+    }
+
+    // A closed browser tab would otherwise leave the tool call waiting forever.
+    static async Task<AuthenticationResult> Interactive(AcquireTokenInteractiveParameterBuilder request)
+    {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        try { return (await app.AcquireTokenInteractive(scopes).WithAccount(account).ExecuteAsync(timeout.Token)).AccessToken; }
+        try { return await request.ExecuteAsync(timeout.Token); }
         catch (OperationCanceledException) { throw new McpException("The browser sign-in didn't finish within 3 minutes. Call the tool again to retry."); }
     }
 

@@ -8,8 +8,17 @@ public static partial class PluginTools
 {
     [McpServerTool(Name = "list_environments", ReadOnly = true)]
     [Description("List the Dataverse environments the signed-in account can access (Global Discovery Service, commercial cloud), with Type (Production, Sandbox, Developer...) and which one is selected. " +
-        "The first call opens the browser to sign in; the sign-in is cached across sessions. To switch environments, call select_environment without a url instead: the user picks.")]
+        "The first call opens the browser to sign in; the sign-in is cached across sessions (sign_in switches account, sign_out signs out). To switch environments, call select_environment without a url instead: the user picks.")]
     public static string ListEnvironments(Dataverse dv) => Run(() => dv.ListEnvironments().GetAwaiter().GetResult());
+
+    [McpServerTool(Name = "sign_in")]
+    [Description("Open the browser to sign in to Dataverse, letting the user choose the account. Use it to switch accounts; other tools sign in by themselves the first time. " +
+        "Returns the signed-in account. Switching to another account clears the selected environment: call select_environment next.")]
+    public static string SignIn(Dataverse dv) => Run(() => dv.SignIn().GetAwaiter().GetResult());
+
+    [McpServerTool(Name = "sign_out", Idempotent = true)]
+    [Description("Sign out of Dataverse: removes every cached account and forgets the selected environment. The next Dataverse tool asks the user to sign in again.")]
+    public static string SignOut(Dataverse dv) => Run(() => dv.SignOut().GetAwaiter().GetResult());
 
     [McpServerTool(Name = "select_environment")]
     [Description("Connect every other tool to an environment and remember it for later sessions. Call it without url: it shows the user a picker of their environments, so the user chooses, not you " +
